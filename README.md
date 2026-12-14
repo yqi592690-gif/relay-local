@@ -4,11 +4,13 @@
 
 当主模型繁忙或返回空回答时，Relay 会把同一条任务交给备用模型，下一条任务再从主模型开始。适合在一台电脑上批量尝试多个文本模型。当前为 **0.2.0 测试版**，提供中文桌面界面与命令行，运行源码只用 Python 标准库。
 
+[**下载 Windows x64 便携版 · 11.8 MB**](https://github.com/yqi592690-gif/relay-local/releases/download/v0.2.0-beta.1/Relay-0.2.0-Windows-x64.zip)　·　[发布说明与校验码](https://github.com/yqi592690-gif/relay-local/releases/tag/v0.2.0-beta.1)　·　[自动测试](https://github.com/yqi592690-gif/relay-local/actions/runs/49183872366)
+
 ![Linux 上实测的中文桌面窗口。演示中两项任务共尝试三次，均完成。](docs/demo.png)
 
 ## 第一次使用
 
-**Windows 便携测试包**如已构建，可在 [Actions](https://github.com/yqi592690-gif/relay-local/actions/workflows/check.yml) 中打开成功的主分支构建，找到 Relay-Windows-x64-test，完整解压后运行 Relay.exe。它只包含桌面版，未签名。源码版按以下步骤运行。
+**Windows 便携版**　下载上方测试包，完整解压后运行 **Relay.exe**。保留旁边的 `_internal` 文件夹。此预发布包未签名，无需另装 Python。直接从第 2 步开始。
 
 1. Windows 用户先把源码 ZIP 完整解压，再双击 **Start.cmd**。需要带 Tcl/Tk 的 [Python 3.10 或更高版本](https://www.python.org/downloads/windows/)。启动器不安装软件。在其他桌面系统上可执行 `python3 relay.py`。
 2. 保留默认的 **离线演示** 和两条示例，点 **开始演示**。第一次故意模拟故障，备用模型回答第一题，主模型回答第二题。结果应为成功 2、失败 0、跳过 0、请求 3/3。所有演示回答都是预设的。

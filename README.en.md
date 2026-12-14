@@ -4,11 +4,13 @@
 
 Run a queue of short text tasks against models on a single local endpoint. When the first model fails or sends an empty reply, Relay tries the next one. Each new task starts with the primary model. Version 0.2.0 is a preview with a Chinese desktop interface and a scriptable CLI. No third-party runtime packages are required.
 
+[**Download Windows x64 · 11.8 MB**](https://github.com/yqi592690-gif/relay-local/releases/download/v0.2.0-beta.1/Relay-0.2.0-Windows-x64.zip) · [Release notes and checksum](https://github.com/yqi592690-gif/relay-local/releases/tag/v0.2.0-beta.1) · [Test run](https://github.com/yqi592690-gif/relay-local/actions/runs/49183872366)
+
 ![Offline demonstration on Linux showing two completed tasks after one simulated failure](docs/demo.png)
 
 ## Try it offline
 
-For the unsigned Windows desktop build, look for Relay-Windows-x64-test in a successful [main branch workflow run](https://github.com/yqi592690-gif/relay-local/actions/workflows/check.yml). If available, extract the entire artifact and open Relay.exe. The CLI examples require the source distribution.
+Extract the entire unsigned Windows preview ZIP and run **Relay.exe**. Keep the `_internal` directory next to it. The CLI examples require the source distribution.
 
 Extract the source ZIP. On Windows with [Python 3.10+ and Tk](https://www.python.org/downloads/windows/), double-click Start.cmd. On other desktops, run `python3 relay.py`. Click **开始演示** (start demo). Expect two completed tasks in three attempts. The failure and replies are simulated. Set the cap to one to see two skipped tasks. **停止** stops dispatch. **导出统计** exports counts, mode, version, status, cap and elapsed time without task text, replies or model names.
 
