@@ -11,7 +11,6 @@ import re
 import socket
 import threading
 import time
-from contextlib import suppress
 
 from engine import RequestError
 
@@ -26,10 +25,29 @@ def valid_model_id(value: object) -> bool:
     return isinstance(value, str) and len(value) <= 256 and bool(_ID.fullmatch(value))
 
 
-def _shutdown(sock: socket.socket) -> None:
-    # HTTPResponse can own the socket after HTTPConnection has detached it.
-    with suppress(OSError):
-        sock.shutdown(socket.SHUT_RDWR)
+class _LocalSocket(socket.socket):
+    """Keep HTTPResponse reads cancellable even when Winsock is waiting.
+
+    SocketIO marks the file unusable if a timeout escapes recv_into. Handle
+    short waits here, below that buffer, and keep one absolute deadline.
+    """
+
+    def __init__(self, stopped, deadline):
+        super().__init__(socket.AF_INET, socket.SOCK_STREAM)
+        self.stopped = stopped
+        self.deadline = deadline
+
+    def recv_into(self, buffer, nbytes=0, flags=0):
+        while not self.stopped.is_set():
+            remaining = self.deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError
+            self.settimeout(min(remaining, 0.1))
+            try:
+                return super().recv_into(buffer, nbytes, flags)
+            except TimeoutError:
+                continue
+        raise RequestError("请求已停止。")
 
 
 class LocalClient:
@@ -41,15 +59,10 @@ class LocalClient:
         self._port = port
         self._timeout = timeout
         self._busy = threading.Lock()
-        self._lock = threading.Lock()
-        self._cancelled = False
-        self._active: socket.socket | None = None
+        self._cancelled = threading.Event()
 
     def cancel(self) -> None:
-        with self._lock:
-            self._cancelled = True
-            if self._active is not None:
-                _shutdown(self._active)
+        self._cancelled.set()
 
     def models(self) -> list[str]:
         result = self._request("/v1/models")
@@ -91,28 +104,17 @@ class LocalClient:
         if not self._busy.acquire(blocking=False):
             raise RequestError("请等待上一次请求结束。")
         conn = http.client.HTTPConnection("127.0.0.1", self._port, timeout=self._timeout)
-        timer = None
-        expired = threading.Event()
+        deadline = time.monotonic() + self._timeout
         try:
-            with self._lock:
-                if self._cancelled:
-                    raise RequestError("请求已停止。")
-            deadline = time.monotonic() + self._timeout
-            conn.connect()
-            sock = conn.sock
-            with self._lock:
-                if self._cancelled:
-                    raise RequestError("请求已停止。")
-                self._active = sock
-
-            # A socket timeout alone would allow a slow trickle to block a batch.
-            def expire():
-                expired.set()
-                _shutdown(sock)
-
-            timer = threading.Timer(deadline - time.monotonic(), expire)
-            timer.daemon = True
-            timer.start()
+            if self._cancelled.is_set():
+                raise RequestError("请求已停止。")
+            # Loopback connects and small writes also have a short bound.
+            sock = _LocalSocket(self._cancelled, deadline)
+            conn.sock = sock
+            sock.settimeout(min(1, self._timeout))
+            sock.connect(("127.0.0.1", self._port))
+            if self._cancelled.is_set():
+                raise RequestError("请求已停止。")
             if payload is None:
                 conn.request("GET", path)
             else:
@@ -140,14 +142,9 @@ class LocalClient:
         except (ValueError, RecursionError):
             raise RequestError("本机服务未返回有效的 JSON。") from None
         finally:
-            if timer is not None:
-                timer.cancel()
-            with self._lock:
-                self._active = None
-                cancelled = self._cancelled
             conn.close()
             self._busy.release()
-            if cancelled:
+            if self._cancelled.is_set():
                 raise RequestError("请求已停止。") from None
-            if expired.is_set():
+            if time.monotonic() >= deadline:
                 raise RequestError("本机请求超时。") from None

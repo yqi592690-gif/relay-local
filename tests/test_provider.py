@@ -132,6 +132,16 @@ class ProviderTest(unittest.TestCase):
             self.client.ask("a", "no")
         self.assertEqual(len(self.server.requests), 1)
 
+    def test_idle_intervals_do_not_break_a_valid_response(self):
+        self.server.responses.append((200, {"data": [{"id": "late"}]}))
+        self.server.release.clear()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(self.client.models)
+            self.assertTrue(self.server.arrived.wait(2))
+            self.assertFalse(self.server.release.wait(0.35))
+            self.server.release.set()
+            self.assertEqual(future.result(2), ["late"])
+
     def test_timeout(self):
         self.server.responses.append((200, {"data": []}))
         self.server.release.clear()
