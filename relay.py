@@ -4,6 +4,7 @@ import json
 import os
 import queue
 import sys
+import tempfile
 import threading
 import time
 import tkinter as tk
@@ -16,6 +17,26 @@ from session import Session, prepare, DEMO_MODELS, EXAMPLES, VERSION
 INK, GRAY, TEAL, DARK = "#142e39", "#526d78", "#007568", "#103c42"
 BG, WHITE, MINT, LINE = "#eef4f5", "#ffffff", "#d6f6e9", "#d7e3e5"
 RED, AMBER = "#aa3546", "#a35210"
+
+
+def save_summary(name, summary):
+    """Finish the JSON beside the destination before replacing an old export."""
+    if os.path.lexists(name):
+        if os.path.islink(name) or not os.path.isfile(name) or not os.access(name, os.W_OK):
+            raise PermissionError("Select a writable regular file")
+    directory = os.path.dirname(os.path.abspath(name))
+    temp = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=directory,
+                                       prefix=".relay-", suffix=".tmp", delete=False)
+    try:
+        with temp as output:
+            json.dump(summary, output, indent=2)
+            output.flush()
+            os.fsync(output.fileno())
+        # Windows requires the temporary file to be closed before replacement.
+        os.replace(temp.name, name)
+    except BaseException:
+        os.unlink(temp.name)
+        raise
 
 
 class Desktop:
@@ -196,6 +217,7 @@ class Desktop:
             box.config(state="normal" if self.local and not busy else "disabled")
 
     def reset_names(self, event=None):
+        self.suggest_primary = True
         for i, box in enumerate(self.models):
             box.config(values=())
             box.set("" if self.local or i >= len(DEMO_MODELS) else DEMO_MODELS[i])
@@ -205,7 +227,7 @@ class Desktop:
     def switch(self, local):
         if self.active:
             return
-        if local != self.local or not self.models[0].get():
+        if local != self.local or (not local and not self.models[0].get()):
             self.local = local
             self.reset_names()
         for w, chosen in ((self.demo_btn, not local), (self.local_btn, local)):
@@ -302,14 +324,23 @@ class Desktop:
         elif stopped:
             self.note("已停止读取。")
         elif kind == "models":
+            previous = [box.get().strip() for box in self.models]
+            if self.suggest_primary and data and not any(previous):
+                self.models[0].set(data[0])
+            if data or any(previous):
+                self.suggest_primary = False
             for i, box in enumerate(self.models):
                 box.configure(values=data if i == 0 else [""] + data)
-                if box.get() not in data:
+                if previous[i] and previous[i] not in data:
                     box.set("")
-            if data and not self.models[0].get():
-                self.models[0].set(data[0])
-            self.note(f"找到 {len(data)} 个模型。请核对主模型，按需选择备用模型。" if data
-                      else "列表为空，请先在本机服务中加载模型。", not data)
+            if not data:
+                self.note("列表为空，请先在本机服务中加载模型，再重新选择。", True)
+            elif not self.models[0].get().strip():
+                self.note("请重新选择主模型，并核对备用模型。不会自动替换主模型。", True)
+            elif any(name and name not in data for name in previous[1:]):
+                self.note("已清除列表中找不到的备用模型，请核对后再发送。", True)
+            else:
+                self.note(f"找到 {len(data)} 个模型。请核对主模型，按需选择备用模型。")
         else:
             self.note(data, True)
         self.controls()
@@ -330,11 +361,10 @@ class Desktop:
                                             defaultextension=".json", filetypes=[("JSON", "*.json")])
         if name:
             try:
-                with open(name, "w", encoding="utf-8") as output:
-                    json.dump(self.summary, output, indent=2)
+                save_summary(name, self.summary)
                 self.note("统计已保存到你选择的位置。")
             except OSError:
-                self.note("无法保存文件，请选择可写入的文件夹。", True)
+                self.note("无法保存统计。请检查剩余空间、文件占用和目录权限，或另存为新文件。", True)
 
 
 def smoke_test(root, app):

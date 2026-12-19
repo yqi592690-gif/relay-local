@@ -18,6 +18,8 @@ Extract the source ZIP. On Windows with [Python 3.10+ and Tk](https://www.python
 
 Select **本机服务**, choose the port, press **读取模型** and check the primary model. Choose up to two distinct backups. Enter a harmless prompt and press **发送到本机**. Each attempted model receives the same input. Use only a trusted server. It may forward or log requests even though Relay connects only to IPv4 loopback.
 
+**Source version only (after Windows Beta 1).** The desktop suggests the first available model on initial discovery when all slots are empty. Refreshing clears missing models and leaves other selections in their original slots. If the primary disappears, choose a new primary and check the backups before sending.
+
 - Ports 11434, 1234 and 8080 support a single local service. It must accept unauthenticated non-streaming POST /v1/chat/completions with max_tokens set to 512. Discovery uses GET /v1/models. Enter IDs manually if discovery is unavailable. Relay does not follow redirects or manage credentials.
 - One batch holds 1–50 nonblank lines of up to 4000 characters each. The attempt cap (1–50) includes failed chat calls and excludes discovery. It cannot guarantee a monetary spending limit.
 - A nonempty response counts as success. There is no quality scoring or execution of model output. The desktop shows up to 16000 characters per response. Copy replies before starting another batch. Cancellation cannot undo upstream processing.

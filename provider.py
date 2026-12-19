@@ -131,7 +131,8 @@ class LocalClient:
                     raise RequestError("本机服务返回的数据超过 2 MiB。")
                 if expected is not None and len(raw) != expected:
                     raise RequestError("本机服务返回的数据不完整。")
-            result = json.loads(raw.decode("utf-8"))
+            # Tolerate one leading UTF-8 BOM without changing the message text.
+            result = json.loads(raw.decode("utf-8-sig"))
             if not isinstance(result, dict):
                 raise RequestError("本机服务返回的数据格式不兼容。")
             return result
