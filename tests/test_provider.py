@@ -102,6 +102,30 @@ class ProviderTest(unittest.TestCase):
         self.assertEqual(json.loads(body), {"model": "two", "messages": [{"role": "user", "content": "早安"}],
                                             "stream": False, "max_tokens": 512})
 
+    def test_model_list_with_utf8_bom(self):
+        raw = '{"data":[{"id":"local:1"}]}'.encode("utf-8-sig")
+        self.server.responses.append((200, raw))
+        self.assertEqual(self.client.models(), ["local:1"])
+
+    def test_utf8_bom_does_not_trigger_an_extra_attempt(self):
+        answer = "\ufeff中文🌙"
+        raw = json.dumps({"choices": [{"message": {"content": answer}}]},
+                         ensure_ascii=False).encode("utf-8-sig")
+        self.server.responses.extend([(200, raw), (503, b"unexpected retry")])
+        events = []
+        result = run_batch(["test"], ["A", "B"], 2, self.client.ask, events.append, lambda: False)
+        self.assertEqual(len(self.server.requests), 1)
+        self.assertEqual((result["done"], result["used"]), (1, 1))
+        self.assertEqual(events[-1]["text"], answer)
+
+    def test_bom_does_not_allow_other_encodings_or_malformed_data(self):
+        valid = '{"data":[]}'
+        for raw in (valid.encode("utf-16"), valid.encode("utf-32"),
+                    ("\ufeff" + valid).encode("utf-8-sig"), b'\xef\xbb\xbf{"data":[],"bad":"\xff"}'):
+            self.server.responses.append((200, raw))
+            with self.assertRaisesRegex(RequestError, "JSON"):
+                self.client.models()
+
     def test_redirect_and_malformed_response(self):
         for response in ((307, b"private"), (200, b"<html>private"), (200, {"error": "private"}),
                          (200, []), (200, {"choices": [{"message": {"content": ""}}]})):

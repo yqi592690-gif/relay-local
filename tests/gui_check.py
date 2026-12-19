@@ -9,11 +9,46 @@ from unittest.mock import patch
 
 from provider import LocalClient
 from relay import Desktop
+from session import Session
 from tests.test_provider import ProviderTest
 import unittest
 
 
 class DesktopHTTP(unittest.TestCase):
+    def test_refresh_never_promotes_a_backup(self):
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        app = Desktop(root)
+        app.local_btn.invoke()
+
+        def refresh(*names):
+            app.active = Session()
+            app.handle("models", list(names))
+            return [box.get() for box in app.models]
+
+        self.assertEqual(refresh("first", "backup"), ["first", "", ""])
+        app.models[1].set("backup")
+        self.assertEqual(refresh("backup", "first"), ["first", "backup", ""])
+        self.assertEqual(refresh("backup"), ["", "backup", ""])
+        self.assertIn("主模型", app.footer.cget("text"))
+        app.local_btn.invoke()
+        self.assertEqual(refresh("backup", "other"), ["", "backup", ""])
+        with patch.object(app, "launch") as launch:
+            app.start.invoke()
+            launch.assert_not_called()
+            self.assertIsNone(app.active)
+        self.assertEqual(refresh(), ["", "", ""])
+        self.assertEqual(refresh("other"), ["", "", ""])
+        app.models[0].set("other")
+        app.models[2].set("gone")
+        self.assertEqual(refresh("other"), ["other", "", ""])
+        self.assertIn("备用模型", app.footer.cget("text"))
+        app.reset_names()
+        app.models[1].set("manual")
+        self.assertEqual(refresh("manual"), ["", "manual", ""])
+        app.reset_names()
+        self.assertEqual(refresh("new"), ["new", "", ""])
+
     def test_real_http_and_export(self):
         fixture = ProviderTest()
         fixture.setUp()
@@ -58,9 +93,31 @@ class DesktopHTTP(unittest.TestCase):
         self.assertIn("secret reply", app.log.get("1.0", "end"))
         self.assertNotIn("secret trace", app.log.get("1.0", "end"))
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "summary.json"
+            path = Path(directory) / "统计 report.json"
+            original = b'{"done": 42}'
+            path.write_bytes(original)
+
+            def fail_write(summary, output, **kwargs):
+                output.write('{"done":')
+                raise OSError("disk full")
+
+            for failure in (patch("relay.json.dump", side_effect=fail_write),
+                            patch("relay.os.fsync", side_effect=OSError("flush failed")),
+                            patch("relay.os.replace", side_effect=PermissionError("locked"))):
+                with patch("relay.filedialog.asksaveasfilename", return_value=str(path)), failure:
+                    app.export.invoke()
+                self.assertFalse(errors)
+                self.assertIn("无法保存", app.footer.cget("text"))
+                self.assertEqual(path.read_bytes(), original)
+                self.assertEqual(list(path.parent.iterdir()), [path])
+
             with patch("relay.filedialog.asksaveasfilename", return_value=str(path)):
                 app.export.invoke()
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8")), app.summary)
+            path = Path(directory) / "new.json"
+            with patch("relay.filedialog.asksaveasfilename", return_value=str(path)):
+                app.export.invoke()
+            self.assertFalse(errors)
             text = path.read_text(encoding="utf-8")
             self.assertEqual(json.loads(text), app.summary)
             for private in ("secret", "first", "backup"):
