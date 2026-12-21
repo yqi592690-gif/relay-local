@@ -4,8 +4,8 @@
 
 | 检测 | 结果 |
 | --- | --- |
-| Python 3.12 与 3.13，各运行 29 项测试 | 通过，包括调度、超时、取消、格式校验、HTTP 错误、命令行和统计字段 |
-| Python 3.13 + Tk 桌面联调 | 通过。临时本机服务返回模型列表，主模型返回 HTTP 503，备用模型回复，导出的统计不含测试文本和模型名 |
+| Python 3.12 与 3.13，各运行 32 项测试 | 通过，包括调度、超时、取消、格式校验、HTTP 错误、命令行和统计字段 |
+| Python 3.13 + Tk 桌面联调 | 通过 3 项检查。临时本机服务验证备用模型、原子导出，以及只重试未完成的重复任务并保留原始行号 |
 | Python 3.13 + Tk 桌面启动 | 通过。运行演示、限制为一次、停止、拒绝空模型四个场景 |
 | [GitHub Windows x64，Python 3.12](https://github.com/yqi592690-gif/relay-local/actions/runs/49183872366/job/151302848272) | 29 项测试通过，桌面模拟服务联调通过，含中文及空格路径启动成功 |
 | [GitHub Linux，Python 3.10](https://github.com/yqi592690-gif/relay-local/actions/runs/49183872366/job/151302848550) | 29 项测试通过 |
@@ -19,6 +19,8 @@ python -m unittest discover -s tests -v
 python -m tests.gui_check
 python relay.py --smoke-test
 ```
+
+桌面启动检查还会先完成两项任务，再用一次请求上限制造未完成批次，随后提高上限并只重试未完成的两行。测试确认全部成功后按钮自动禁用。停止场景仍单独检查，避免把已取消的后台结果计为成功。
 
 A passing mock test proves the fallback path works against a controlled HTTP service. Real model compatibility, performance and cost remain unverified.
 
@@ -49,3 +51,4 @@ Windows ZIP SHA-256 `d665e4eca1a0e6ee89717b859ad3233a7c313809dabb99f3c934c133d0e
 Windows Beta 1 用户请另存为新文件，确认新 JSON 可打开后再清理旧统计。源码修复版先在同一目录写完临时文件，关闭后再替换目标。若保存失败，请检查磁盘空间、目录写权限和文件占用。请选择普通文件，避免使用符号链接。
 
 On Windows Beta 1, save to a new filename to protect previous exports. The source regression check in `python -m tests.gui_check` simulates a partial write, a disk sync failure and a locked destination. Each failure must preserve the old file and leave no temporary file. Retrying must produce a readable summary without task text, replies or model names.
+

@@ -65,6 +65,9 @@ class Desktop:
                         lightcolor=TEAL, darkcolor=TEAL)
         self.events = queue.Queue()
         self.active = self.summary = None
+        self.batch = []
+        self.finished = set()
+        self.batch_local = False
         self.local = False
         self.models = []
         self.shell()
@@ -75,7 +78,7 @@ class Desktop:
         h = max(710, root.winfo_reqheight() + 52)
         root.geometry(f"{min(w,root.winfo_screenwidth()-30)}x{min(h,root.winfo_screenheight()-78)}")
         root.minsize(min(820, root.winfo_screenwidth()-30), min(h-80,root.winfo_screenheight()-78))
-        root.after(60, self.poll)
+        self.poll_job = root.after(60, self.poll)
 
     def label(self, parent, text, size=10, color=INK, bold=False, **kw):
         return tk.Label(parent, text=text, anchor="w", fg=color, bg=parent["bg"],
@@ -153,6 +156,8 @@ class Desktop:
         self.start.pack(side="left")
         self.stop = self.button(buttons, "停止", self.cancel)
         self.stop.pack(side="left", padx=7)
+        self.retry = self.button(buttons, "重试未完成", self.retry_unfinished)
+        self.retry.pack(side="left")
         self.count = self.label(buttons, "", 9, GRAY)
         self.count.pack(side="right")
         self.tasks.bind("<<Modified>>", self.recount)
@@ -210,6 +215,9 @@ class Desktop:
         for w in (self.demo_btn, self.local_btn, self.tasks, self.reset, self.limit, self.start):
             w.configure(state="disabled" if busy else "normal")
         self.stop.config(state="normal" if busy else "disabled")
+        can_retry = (self.summary is not None and self.local == self.batch_local and
+                     any(index not in self.finished for index, task in self.batch))
+        self.retry.config(state="normal" if can_retry and not busy else "disabled")
         self.export.config(state="normal" if self.summary and not busy else "disabled")
         self.port.config(state="readonly" if self.local and not busy else "disabled")
         self.fetch.config(state="normal" if self.local and not busy else "disabled")
@@ -268,18 +276,49 @@ class Desktop:
         try:
             args = prepare(self.tasks.get("1.0", "end"), [b.get() for b in self.models],
                            self.limit.get(), port)
-            self.active = Session(port)
         except (ValueError, RequestError) as exc:
             self.note(str(exc), True)
             return
+        self.start_batch(args, list(enumerate(args[0], 1)), port)
+
+    def start_batch(self, args, batch, port, retry=False):
+        self.active = Session(port)
+        self.batch = batch
+        self.finished = set()
+        self.batch_local = self.local
         self.summary = None
-        self.log.config(state="normal")
-        self.log.delete("1.0", "end")
-        self.log.config(state="disabled")
+        if retry:
+            self.write("—— 仅重试上轮未完成任务 ——", "info")
+        else:
+            self.log.config(state="normal")
+            self.log.delete("1.0", "end")
+            self.log.config(state="disabled")
         self.status.config(text="正在启动…")
         self.progress.config(maximum=args[2], value=0)
         self.note("点击停止会取消后续调度。服务端可能继续已接收的任务。")
-        self.launch(lambda s: ("result", s.run(*args, lambda item: self.events.put(("event", item)))))
+
+        def relay_event(item):
+            item = dict(item)
+            item["index"] = batch[item["index"] - 1][0]
+            self.events.put(("event", item))
+
+        self.launch(lambda s: ("result", s.run(*args, relay_event)))
+
+    def retry_unfinished(self):
+        if self.active or not self.summary or self.local != self.batch_local:
+            return
+        pending = [(index, task) for index, task in self.batch if index not in self.finished]
+        if not pending:
+            return
+        port = int(self.port.get()) if self.local else None
+        try:
+            args = prepare("\n".join(task for index, task in pending),
+                           [box.get() for box in self.models], self.limit.get(), port)
+        except (ValueError, RequestError) as exc:
+            self.note(str(exc), True)
+            return
+        self.start_batch(args, [(pending[i][0], task) for i, task in enumerate(args[0])],
+                         port, retry=True)
 
     def cancel(self):
         if self.active:
@@ -290,6 +329,9 @@ class Desktop:
     def close(self):
         if self.active:
             self.active.stop()
+        if self.poll_job is not None:
+            self.root.after_cancel(self.poll_job)
+            self.poll_job = None
         self.root.destroy()
 
     def show_event(self, item):
@@ -299,6 +341,7 @@ class Desktop:
             self.status.config(text=f"任务 {index}   ·   已请求 {item['used']} / {self.limit.get()} 次")
             self.write(f"{index:02d}   →   {item['model']}", "info")
         elif kind == "success":
+            self.finished.add(index)
             self.write("完成   " + item["text"][:16000] +
                        ("  …（显示已截断）" if len(item["text"]) > 16000 else "") + "\n", "ok")
         elif kind == "error":
@@ -352,7 +395,7 @@ class Desktop:
             except queue.Empty:
                 break
             self.handle(*item)
-        self.root.after(60, self.poll)
+        self.poll_job = self.root.after(60, self.poll)
 
     def save(self):
         if self.active or not self.summary:
@@ -379,10 +422,16 @@ def smoke_test(root, app):
     app.start.invoke()
     wait()
     assert app.summary["done"] == 2 and app.summary["used"] == 3
+    assert app.retry["state"] == "disabled"
     app.limit.set("1")
     app.start.invoke()
     wait()
     assert app.summary["skipped"] == 2 and app.summary["status"] == "limit"
+    assert app.retry["state"] == "normal"
+    app.limit.set("3")
+    app.retry.invoke()
+    wait()
+    assert app.summary["done"] == 2 and app.retry["state"] == "disabled"
     app.start.invoke()
     app.stop.invoke()
     wait()
@@ -390,7 +439,7 @@ def smoke_test(root, app):
     app.local_btn.invoke()
     app.start.invoke()
     assert app.active is None and app.footer["fg"] == RED
-    root.destroy()
+    app.close()
     print("Relay GUI smoke test passed")
 
 
@@ -404,3 +453,4 @@ if __name__ == "__main__":
         smoke_test(window, desktop)
     else:
         window.mainloop()
+

@@ -15,10 +15,58 @@ import unittest
 
 
 class DesktopHTTP(unittest.TestCase):
+    def test_retry_keeps_only_unfinished_lines_and_duplicate_positions(self):
+        fixture = ProviderTest()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        server = fixture.server
+        server.responses.extend([
+            (200, {"choices": [{"message": {"content": "first"}}]}),
+            (200, {"choices": [{"message": {"content": "second"}}]}),
+            (200, {"choices": [{"message": {"content": "third"}}]}),
+        ])
+        root = tk.Tk()
+        app = Desktop(root)
+        self.addCleanup(app.close)
+
+        def wait():
+            deadline = time.monotonic() + 6
+            while app.active:
+                root.update()
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(0.02)
+
+        def test_client(port, timeout):
+            with patch("provider.PORTS", (server.server_port,)):
+                return LocalClient(server.server_port, timeout)
+
+        with patch("session.LocalClient", side_effect=test_client):
+            app.local_btn.invoke()
+            app.models[0].set("only")
+            app.tasks.delete("1.0", "end")
+            app.tasks.insert("1.0", "repeat\nrepeat\nthird")
+            app.limit.set("1")
+            app.start.invoke()
+            wait()
+            self.assertEqual(app.summary["done"], 1)
+            self.assertEqual(app.retry["state"], "normal")
+            app.limit.set("2")
+            app.retry.invoke()
+            wait()
+
+        requests = [json.loads(body)["messages"][0]["content"]
+                    for method, path, headers, body in server.requests if method == "POST"]
+        self.assertEqual(requests, ["repeat", "repeat", "third"])
+        self.assertEqual(app.summary["done"], 2)
+        self.assertEqual(app.retry["state"], "disabled")
+        log = app.log.get("1.0", "end")
+        self.assertIn("02   →", log)
+        self.assertIn("03   →", log)
+
     def test_refresh_never_promotes_a_backup(self):
         root = tk.Tk()
-        self.addCleanup(root.destroy)
         app = Desktop(root)
+        self.addCleanup(app.close)
         app.local_btn.invoke()
 
         def refresh(*names):
@@ -60,10 +108,10 @@ class DesktopHTTP(unittest.TestCase):
             (200, {"choices": [{"message": {"content": "secret reply"}}]})
         ])
         root = tk.Tk()
-        self.addCleanup(root.destroy)
         errors = []
         root.report_callback_exception = lambda *args: errors.append(args)
         app = Desktop(root)
+        self.addCleanup(app.close)
 
         def wait():
             deadline = time.monotonic() + 6
@@ -126,3 +174,4 @@ class DesktopHTTP(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(defaultTest="DesktopHTTP")
+
